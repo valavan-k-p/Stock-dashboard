@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pro Trader Terminal v3</title>
+    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;600&display=swap" rel="stylesheet">
+    
+    <style>
+        /* --- GLOBAL & LAYOUT --- */
+        body { margin: 0; background-color: #000000; color: #d1d4dc; font-family: 'Roboto Mono', monospace; overflow: hidden; }
+        .app-container { display: flex; height: 100vh; }
+        
+        /* --- SIDEBAR --- */
+        .sidebar { width: 280px; background-color: #131722; border-right: 1px solid #2a2e39; display: flex; flex-direction: column; }
+        .sidebar-header { padding: 15px; background-color: #1e222d; border-bottom: 1px solid #2a2e39; font-weight: bold; color: #fff; }
+        .market-list { overflow-y: auto; flex: 1; }
+        .stock-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; border-bottom: 1px solid #2a2e39; cursor: pointer; transition: background 0.2s; }
+        .stock-item:hover { background-color: #2a2e39; }
+        .stock-item.active { background-color: #2a2e39; border-left: 3px solid #2962ff; }
+        .stock-symbol { font-weight: bold; color: #fff; }
+        .stock-name { font-size: 0.75rem; color: #787b86; }
+        .green { color: #089981; } .red { color: #f23645; }
+
+        /* --- MAIN CHART AREA --- */
+        .main-content { flex: 1; display: flex; flex-direction: column; background-color: #000000; }
+        
+        /* TOOLBAR (New Feature) */
+        .toolbar { 
+            padding: 10px 20px; background-color: #131722; border-bottom: 1px solid #2a2e39; 
+            display: flex; align-items: center; gap: 15px;
+        }
+        #active-symbol-label { font-size: 1.2rem; font-weight: bold; color: #fff; margin-right: 20px; }
+        
+        .time-btn { 
+            background: transparent; border: 1px solid #2a2e39; color: #d1d4dc; 
+            padding: 5px 10px; border-radius: 4px; cursor: pointer; font-family: 'Roboto Mono'; font-size: 0.8rem;
+        }
+        .time-btn:hover { background-color: #2a2e39; }
+        .time-btn.active { background-color: #2962ff; color: white; border-color: #2962ff; }
+
+        #chart-container { flex: 1; width: 100%; }
+    </style>
+</head>
+<body>
+
+    <div class="app-container">
+        <div class="sidebar">
+            <div class="sidebar-header">MARKET WATCH</div>
+            <div id="market-list" class="market-list"></div>
+        </div>
+
+        <div class="main-content">
+            <div class="toolbar">
+                <span id="active-symbol-label">NIFTY 50</span>
+                <button class="time-btn" onclick="changeTimeframe('1m')">1M</button>
+                <button class="time-btn active" onclick="changeTimeframe('5m')" id="btn-5m">5M</button>
+                <button class="time-btn" onclick="changeTimeframe('15m')">15M</button>
+                <button class="time-btn" onclick="changeTimeframe('1h')">1H</button>
+                <button class="time-btn" onclick="changeTimeframe('1d')">1D</button>
+            </div>
+            
+            <div id="chart-container"></div>
+        </div>
+    </div>
+
+    <script>
+        let currentSymbol = '^NSEI';
+        let currentName = 'NIFTY 50';
+        let currentTimeframe = '5m';
+
+        // 1. Load Sidebar
+        async function loadMarketWatch() {
+            try {
+                const response = await fetch('/api/market_watch');
+                const data = await response.json();
+                const list = document.getElementById('market-list');
+                list.innerHTML = '';
+                
+                data.forEach(stock => {
+                    const div = document.createElement('div');
+                    div.className = `stock-item ${stock.symbol === currentSymbol ? 'active' : ''}`;
+                    div.onclick = () => selectStock(stock.symbol, stock.name);
+                    div.innerHTML = `
+                        <div><div class="stock-symbol">${stock.name}</div><div class="stock-name">${stock.symbol}</div></div>
+                        <div class="text-end"><div>${stock.price}</div><div class="${stock.color}">${stock.pct}%</div></div>`;
+                    list.appendChild(div);
+                });
+            } catch (e) { console.log(e); }
+        }
+
+        // 2. Handle Stock Selection
+        function selectStock(symbol, name) {
+            currentSymbol = symbol;
+            currentName = name;
+            document.getElementById('active-symbol-label').innerText = name;
+            loadChart();
+            loadMarketWatch(); // Refresh to update active class
+        }
+
+        // 3. Handle Timeframe Change
+        function changeTimeframe(tf) {
+            currentTimeframe = tf;
+            
+            // Update buttons UI
+            document.querySelectorAll('.time-btn').forEach(btn => btn.classList.remove('active'));
+            event.target.classList.add('active'); // Highlight clicked button
+            
+            loadChart();
+        }
+
+        // 4. Load Chart
+        async function loadChart() {
+            try {
+                // Fetch data with Interval parameter
+                const url = `/api/chart/${encodeURIComponent(currentSymbol)}?interval=${currentTimeframe}`;
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if(data.error) { alert("Data unavailable for this timeframe"); return; }
+
+                var candleTrace = {
+                    x: data.dates, close: data.close, high: data.high, low: data.low, open: data.open,
+                    decreasing: {line: {color: '#f23645'}}, increasing: {line: {color: '#089981'}},
+                    line: {color: 'rgba(31,119,180,1)'}, type: 'candlestick', name: 'Price'
+                };
+
+                var smaTrace = {
+                    x: data.dates, y: data.sma, type: 'scatter', mode: 'lines',
+                    line: {color: '#f6c31c', width: 1.5}, name: 'SMA 20'
+                };
+
+                var layout = {
+                    dragmode: 'pan', showlegend: false, 
+                    plot_bgcolor: '#000000', paper_bgcolor: '#000000',
+                    xaxis: { 
+                        rangeslider: { visible: false }, 
+                        gridcolor: '#1e222d', tickfont: {color: '#787b86'},
+                        type: 'category', // Removes gaps (weekends/nights)
+                        nticks: 10
+                    },
+                    yaxis: { gridcolor: '#1e222d', tickfont: {color: '#787b86'}, side: 'right' },
+                    margin: {r: 50, t: 20, b: 40, l: 10}
+                };
+
+                Plotly.newPlot('chart-container', [candleTrace, smaTrace], layout, {responsive: true});
+            } catch (e) { console.log(e); }
+        }
+
+        // Init
+        // --- START APP ---
+        loadMarketWatch();
+        loadChart();
+
+        // --- MAKE IT LIVE ---
+        
+        // 1. Refresh the Side Bar (Prices) every 5 seconds
+        setInterval(loadMarketWatch, 5000);
+
+        // 2. Refresh the Chart every 1 minute (60,000 ms)
+        // (We don't do this too fast, or the chart will glitch)
+        setInterval(loadChart, 60000);
+    </script>
+</body>
+</html>
